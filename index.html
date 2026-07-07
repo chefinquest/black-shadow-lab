@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Black Shadow Lab — webcam shader experiment</title>
+  <meta name="description" content="A WebGL webcam experiment that only reacts to black and shadow." />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #050507;
+      --ink: #f5f0e8;
+      --muted: #9c9a96;
+      --panel: rgba(8, 8, 10, 0.72);
+      --line: rgba(255,255,255,0.16);
+      --accent: #f2f2ee;
+      --cyan: #6ef7ff;
+      --rose: #ff536f;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink); font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
+    body::before {
+      content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background:
+        radial-gradient(circle at 20% 10%, rgba(255,255,255,.12), transparent 28rem),
+        radial-gradient(circle at 80% 80%, rgba(70,170,255,.08), transparent 24rem),
+        linear-gradient(115deg, rgba(255,255,255,.04), transparent 40%);
+      mix-blend-mode: screen;
+    }
+    #stage { position: fixed; inset: 0; display: grid; place-items: center; z-index: 1; }
+    canvas { width: 100vw; height: 100vh; display: block; background: #050505; }
+    .topbar, .leftbar, .panel, .caption, .permission {
+      position: fixed; z-index: 5; backdrop-filter: blur(22px) saturate(140%); -webkit-backdrop-filter: blur(22px) saturate(140%);
+      border: 1px solid var(--line); box-shadow: 0 20px 70px rgba(0,0,0,.38);
+    }
+    .topbar { top: 18px; left: 50%; transform: translateX(-50%); display: flex; gap: 14px; align-items: center; padding: 10px 14px; border-radius: 999px; background: rgba(255,255,255,.085); }
+    .mark { width: 30px; height: 22px; position: relative; }
+    .mark::before, .mark::after { content: ""; position: absolute; inset: 0; border-top: 3px solid var(--ink); transform-origin: center bottom; }
+    .mark::before { transform: skewX(-31deg) translateX(5px); }
+    .mark::after { transform: skewX(31deg) translateX(-5px); }
+    .topbar strong { font-size: 13px; letter-spacing: .18em; text-transform: uppercase; }
+    .topbar span { font-size: 12px; color: var(--muted); }
+    .leftbar { left: 18px; top: 50%; transform: translateY(-50%); width: 92px; padding: 12px 10px; border-radius: 24px; background: rgba(255,255,255,.08); display: flex; flex-direction: column; gap: 7px; }
+    .mode { appearance: none; border: 0; border-radius: 13px; padding: 10px 7px; background: transparent; color: rgba(245,240,232,.62); font: 700 10px/1 ui-sans-serif, system-ui; letter-spacing: .14em; text-align: left; cursor: pointer; transition: .18s ease; }
+    .mode:hover { background: rgba(255,255,255,.08); color: white; }
+    .mode.active { background: #000; color: white; box-shadow: inset 0 0 0 1px rgba(255,255,255,.25), 0 7px 18px rgba(0,0,0,.4); }
+    .panel { right: 18px; top: 18px; width: min(300px, calc(100vw - 36px)); padding: 16px; border-radius: 24px; background: var(--panel); }
+    .panel h1 { margin: 0 0 4px; font-size: 15px; letter-spacing: .09em; text-transform: uppercase; }
+    .panel p { margin: 0 0 14px; color: var(--muted); font-size: 12px; line-height: 1.35; }
+    .control { display: grid; grid-template-columns: 1fr 52px; gap: 10px; align-items: center; margin: 10px 0; }
+    label { font-size: 11px; text-transform: uppercase; letter-spacing: .16em; color: rgba(245,240,232,.72); }
+    output { font-variant-numeric: tabular-nums; color: white; font-size: 12px; text-align: right; }
+    input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: white; }
+    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 14px; }
+    button.action { border: 1px solid var(--line); color: white; background: rgba(255,255,255,.08); border-radius: 14px; padding: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+    button.action:hover { background: rgba(255,255,255,.14); }
+    .caption { left: 50%; bottom: 20px; transform: translateX(-50%); width: min(760px, calc(100vw - 36px)); border-radius: 24px; padding: 14px 16px; background: rgba(255,255,255,.075); display: flex; align-items: center; gap: 14px; }
+    .caption .dot { width: 10px; height: 10px; background: #fff; border-radius: 99px; box-shadow: 0 0 20px #fff, 12px 0 28px var(--cyan), -9px 0 22px var(--rose); flex: 0 0 auto; }
+    .caption b { color: #fff; }
+    .caption span { color: var(--muted); font-size: 13px; line-height: 1.35; }
+    .permission { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(480px, calc(100vw - 34px)); border-radius: 28px; padding: 24px; background: rgba(6,6,8,.86); text-align: center; display: none; }
+    .permission.show { display: block; }
+    .permission h2 { margin: 0 0 8px; font-size: 22px; }
+    .permission p { margin: 0 0 18px; color: var(--muted); }
+    .permission button { border: 0; border-radius: 999px; padding: 13px 18px; font-weight: 900; background: white; color: #050507; cursor: pointer; }
+    video { display: none; }
+    @media (max-width: 840px) {
+      .panel { top: auto; bottom: 96px; right: 12px; width: calc(100vw - 24px); max-height: 38vh; overflow: auto; }
+      .leftbar { left: 12px; top: 74px; transform: none; flex-direction: row; width: auto; max-width: calc(100vw - 24px); overflow-x: auto; border-radius: 18px; }
+      .mode { white-space: nowrap; }
+      .topbar { top: 12px; }
+      .caption { bottom: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <main id="stage" aria-label="WebGL webcam shader stage"><canvas id="gl"></canvas></main>
+  <video id="camera" playsinline muted autoplay></video>
+  <canvas id="fallback" width="1280" height="720" aria-hidden="true" style="display:none"></canvas>
+
+  <div class="topbar" aria-label="site identity"><div class="mark" aria-hidden="true"></div><strong>Black Shadow Lab</strong><span>webcam shader</span></div>
+
+  <nav class="leftbar" aria-label="shader modes">
+    <button class="mode active" data-mode="0">GLASS</button>
+    <button class="mode" data-mode="1">INK</button>
+    <button class="mode" data-mode="2">RIBBON</button>
+    <button class="mode" data-mode="3">XRAY</button>
+    <button class="mode" data-mode="4">VOID</button>
+  </nav>
+
+  <section class="panel" aria-label="controls">
+    <h1>Controls</h1>
+    <p>The shader gates on luminance: bright pixels mostly pass through; black cloth, hair, corners, and shadows become the material.</p>
+    <div class="control"><label for="threshold">Black gate</label><output id="thresholdOut">0.36</output><input id="threshold" type="range" min="0.08" max="0.72" step="0.01" value="0.36"></div>
+    <div class="control"><label for="glass">Glass bend</label><output id="glassOut">0.62</output><input id="glass" type="range" min="0" max="1.3" step="0.01" value="0.62"></div>
+    <div class="control"><label for="smear">Shadow smear</label><output id="smearOut">0.48</output><input id="smear" type="range" min="0" max="1" step="0.01" value="0.48"></div>
+    <div class="control"><label for="chroma">Chromatic pull</label><output id="chromaOut">0.35</output><input id="chroma" type="range" min="0" max="1" step="0.01" value="0.35"></div>
+    <div class="control"><label for="grain">Grain / scan</label><output id="grainOut">0.28</output><input id="grain" type="range" min="0" max="1" step="0.01" value="0.28"></div>
+    <div class="actions"><button class="action" id="flip">Flip</button><button class="action" id="shot">Save PNG</button></div>
+  </section>
+
+  <aside class="caption"><div class="dot"></div><span><b>Only black gets weird.</b> Try a black shirt, dark hair, a shadowed doorway, or hold up a black object. If camera access is blocked, the page runs a synthetic demo feed.</span></aside>
+
+  <div class="permission show" id="permission">
+    <h2>Let black into the camera</h2>
+    <p>This is a local browser effect. The camera stream is never uploaded; WebGL processes it on your device.</p>
+    <button id="start">Start webcam experiment</button>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('gl');
+  const video = document.getElementById('camera');
+  const fallback = document.getElementById('fallback');
+  const fctx = fallback.getContext('2d');
+  const permission = document.getElementById('permission');
+  const startBtn = document.getElementById('start');
+  const flipBtn = document.getElementById('flip');
+  const shotBtn = document.getElementById('shot');
+  const modes = [...document.querySelectorAll('.mode')];
+  const controls = ['threshold','glass','smear','chroma','grain'].reduce((acc, id) => {
+    const el = document.getElementById(id), out = document.getElementById(id + 'Out');
+    const sync = () => { out.textContent = Number(el.value).toFixed(2); };
+    el.addEventListener('input', sync); sync(); acc[id] = el; return acc;
+  }, {});
+
+  let source = fallback, useFallback = true, mode = 0, mirror = true, started = false;
+  let gl = canvas.getContext('webgl', { antialias: false, preserveDrawingBuffer: true });
+  if (!gl) {
+    document.body.innerHTML = '<div style="padding:30px;font-family:system-ui;background:#050507;color:#fff">WebGL is required for Black Shadow Lab.</div>';
+    return;
+  }
+
+  const vert = `
+    attribute vec2 a_position;
+    varying vec2 v_uv;
+    void main(){ v_uv = a_position * 0.5 + 0.5; gl_Position = vec4(a_position, 0.0, 1.0); }
+  `;
+  const frag = `
+    precision highp float;
+    uniform sampler2D u_tex;
+    uniform vec2 u_res;
+    uniform float u_time;
+    uniform float u_threshold;
+    uniform float u_glass;
+    uniform float u_smear;
+    uniform float u_chroma;
+    uniform float u_grain;
+    uniform float u_mode;
+    uniform float u_mirror;
+    varying vec2 v_uv;
+
+    float lum(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+    float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+    vec2 safe(vec2 uv){ return clamp(uv, vec2(0.001), vec2(0.999)); }
+
+    void main(){
+      vec2 uv = v_uv;
+      if (u_mirror > 0.5) uv.x = 1.0 - uv.x;
+      vec2 p = uv;
+      vec3 base = texture2D(u_tex, p).rgb;
+      float l = lum(base);
+      float black = smoothstep(u_threshold + 0.12, u_threshold - 0.10, l);
+      float edge = abs(lum(texture2D(u_tex, safe(p + vec2(1.5/u_res.x,0.0))).rgb) - lum(texture2D(u_tex, safe(p - vec2(1.5/u_res.x,0.0))).rgb))
+                 + abs(lum(texture2D(u_tex, safe(p + vec2(0.0,1.5/u_res.y))).rgb) - lum(texture2D(u_tex, safe(p - vec2(0.0,1.5/u_res.y))).rgb));
+      float bands = sin((uv.y * (18.0 + 34.0 * u_glass)) + u_time * 2.3 + noise(uv * 9.0 + u_time * .18) * 4.5);
+      float blocks = step(.72, noise(vec2(floor(uv.y*16.0), floor(uv.x*5.0)) + floor(u_time*2.0)));
+      vec2 bend = vec2(bands * 0.028 + (noise(uv*13.0 + u_time*.2)-.5)*0.035, cos(uv.x*23.0+u_time)*0.008);
+      bend *= black * u_glass * (1.0 + blocks * 2.4);
+
+      vec2 smearDir = normalize(vec2(sin(uv.y*11.0+u_time), cos(uv.x*7.0-u_time*.7)));
+      vec2 suv = safe(p + bend + smearDir * black * u_smear * 0.026);
+      float ca = u_chroma * black * (0.004 + 0.018 * abs(bands));
+      vec3 warped;
+      warped.r = texture2D(u_tex, safe(suv + vec2(ca, -ca*.4))).r;
+      warped.g = texture2D(u_tex, suv).g;
+      warped.b = texture2D(u_tex, safe(suv - vec2(ca, -ca*.35))).b;
+
+      vec3 cold = vec3(0.18, 0.95, 1.0);
+      vec3 hot = vec3(1.0, 0.16, 0.34);
+      vec3 ink = mix(vec3(0.0), mix(cold, hot, smoothstep(-1.0,1.0,bands)), 0.45 + 0.55*edge*8.0);
+      vec3 mono = vec3(l) * 0.92;
+      vec3 outc = mix(mono, warped, 0.72);
+
+      if (u_mode < .5) { // GLASS
+        outc = mix(outc, warped + ink * .55, black);
+      } else if (u_mode < 1.5) { // INK
+        outc = mix(outc, vec3(1.0 - black) * .08 + vec3(edge*4.0), black*.92);
+        outc += mix(cold, hot, step(0.0,bands)) * edge * black * 2.2;
+      } else if (u_mode < 2.5) { // RIBBON
+        float ribbon = smoothstep(.24,.0,abs(fract(uv.y*18.0 + noise(uv*7.0)*.8 + u_time*.26)-.5));
+        outc = mix(outc, warped + vec3(ribbon)*black, black*.85);
+      } else if (u_mode < 3.5) { // XRAY
+        outc = mix(vec3(0.02,0.024,0.03) + base*.55, vec3(edge*5.0) + cold*black*.35, black);
+      } else { // VOID
+        outc = mix(outc, vec3(0.0), black*.9);
+        outc += vec3(1.0) * pow(edge*black*3.0, 1.5);
+      }
+
+      float scan = sin(uv.y * u_res.y * 0.9) * 0.5 + 0.5;
+      float grain = (hash(uv * u_res + u_time * 60.0) - .5) * u_grain;
+      outc += grain * (0.10 + black * 0.22);
+      outc *= 0.94 + scan * u_grain * 0.08;
+      outc += vec3(edge) * black * 0.45;
+      gl_FragColor = vec4(clamp(outc, 0.0, 1.0), 1.0);
+    }
+  `;
+
+  function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+  const program = gl.createProgram(); gl.attachShader(program, shader(gl.VERTEX_SHADER, vert)); gl.attachShader(program, shader(gl.FRAGMENT_SHADER, frag)); gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+  const pos = gl.getAttribLocation(program, 'a_position'); gl.enableVertexAttribArray(pos); gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  const loc = name => gl.getUniformLocation(program, name);
+  const U = ['u_tex','u_res','u_time','u_threshold','u_glass','u_smear','u_chroma','u_grain','u_mode','u_mirror'].reduce((a,n)=>(a[n]=loc(n),a),{});
+  gl.uniform1i(U.u_tex, 0);
+
+  function resize(){ const dpr = Math.min(window.devicePixelRatio || 1, 2); const w = Math.floor(innerWidth*dpr), h = Math.floor(innerHeight*dpr); if(canvas.width!==w||canvas.height!==h){ canvas.width=w; canvas.height=h; gl.viewport(0,0,w,h); } }
+  addEventListener('resize', resize);
+
+  async function startCamera(){
+    permission.classList.remove('show');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      video.srcObject = stream; await video.play(); source = video; useFallback = false; started = true;
+    } catch (err) {
+      console.warn('Camera unavailable; using shader demo feed.', err); source = fallback; useFallback = true; started = true;
+    }
+  }
+
+  function drawFallback(t){
+    const w = fallback.width, h = fallback.height; fctx.save();
+    const g = fctx.createLinearGradient(0,0,w,h); g.addColorStop(0,'#dad7cf'); g.addColorStop(.58,'#9e9c99'); g.addColorStop(1,'#19191b'); fctx.fillStyle = g; fctx.fillRect(0,0,w,h);
+    fctx.translate(w/2, h/2 + 24); fctx.fillStyle = '#d7c8b8'; fctx.beginPath(); fctx.ellipse(0, 10, 142, 176, 0, 0, Math.PI*2); fctx.fill();
+    fctx.fillStyle = '#050506'; for(let i=-5;i<=5;i++){ fctx.save(); fctx.rotate(Math.sin(t*.001+i)*.08); fctx.beginPath(); fctx.ellipse(i*25, -155 + Math.abs(i)*7, 20+Math.abs(i)*5, 82, .25*i, 0, Math.PI*2); fctx.fill(); fctx.restore(); }
+    fctx.fillStyle = '#111'; fctx.fillRect(-230, 70, 460, 270); fctx.fillStyle = '#e7ddd1'; fctx.fillRect(-180, 92, 360, 260);
+    fctx.fillStyle = '#09090b'; fctx.beginPath(); fctx.ellipse(-52,-20,20,13,0,0,Math.PI*2); fctx.ellipse(54,-20,20,13,0,0,Math.PI*2); fctx.fill();
+    fctx.lineWidth = 10; fctx.strokeStyle = '#111'; fctx.strokeRect(-88,-39,72,43); fctx.strokeRect(16,-39,72,43); fctx.beginPath(); fctx.moveTo(-16,-17); fctx.lineTo(16,-17); fctx.stroke();
+    fctx.fillStyle = '#6f5448'; fctx.fillRect(-22, 22, 44, 9); fctx.fillStyle = '#050505'; fctx.fillRect(210,-245,230,490);
+    for(let i=0;i<4;i++){ fctx.fillStyle = i%2?'rgba(0,0,0,.85)':'rgba(230,230,230,.72)'; fctx.fillRect(-540 + i*84 + Math.sin(t*.001+i)*24, -250, 50, 500); }
+    fctx.restore();
+  }
+
+  function render(now){
+    resize();
+    if(useFallback) drawFallback(now);
+    if((source === video && video.readyState >= 2) || source === fallback){
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+      try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source); } catch(e) {}
+      gl.uniform2f(U.u_res, canvas.width, canvas.height);
+      gl.uniform1f(U.u_time, now * 0.001);
+      gl.uniform1f(U.u_threshold, parseFloat(controls.threshold.value));
+      gl.uniform1f(U.u_glass, parseFloat(controls.glass.value));
+      gl.uniform1f(U.u_smear, parseFloat(controls.smear.value));
+      gl.uniform1f(U.u_chroma, parseFloat(controls.chroma.value));
+      gl.uniform1f(U.u_grain, parseFloat(controls.grain.value));
+      gl.uniform1f(U.u_mode, mode);
+      gl.uniform1f(U.u_mirror, mirror ? 1 : 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+    requestAnimationFrame(render);
+  }
+
+  modes.forEach(btn => btn.addEventListener('click', () => { modes.forEach(b => b.classList.remove('active')); btn.classList.add('active'); mode = Number(btn.dataset.mode); }));
+  flipBtn.addEventListener('click', () => { mirror = !mirror; });
+  shotBtn.addEventListener('click', () => { const a = document.createElement('a'); a.download = 'black-shadow-lab.png'; a.href = canvas.toDataURL('image/png'); a.click(); });
+  startBtn.addEventListener('click', startCamera);
+  addEventListener('keydown', e => { if(e.key === ' ') { e.preventDefault(); startCamera(); } if(e.key.toLowerCase()==='s') shotBtn.click(); });
+
+  if (!navigator.mediaDevices?.getUserMedia) permission.querySelector('p').textContent = 'Camera APIs are unavailable here, so the synthetic demo feed will run instead.';
+  setTimeout(() => { if(!started) startCamera(); }, 1000);
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
